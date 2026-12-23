@@ -1,0 +1,102 @@
+namespace tanda
+
+// Tanda de 10 numeros en Blood (Anomaly).
+// La logica de la tanda solo "pide" cosas a la Caja.
+// Quien guarda el dinero lo decide la capa (layer) que pongamos con `provide`.
+
+// Refinement type: una aportacion siempre es mayor a 0.
+type Aportacion = u64 where self > 0
+
+// El "efecto" Caja. En Blood se llama service.
+service Caja {
+    fn aportar(semana: u64, persona: u64, monto: Aportacion)
+    fn pagar(semana: u64, persona: u64, monto: u64)
+    fn resultado() -> u64
+}
+
+// Una semana: todos aportan y el numero de esa semana cobra la bolsa.
+fn correr_semana(semana: u64, personas: u64, aportacion: Aportacion) needs { Caja } {
+    for persona in 1..=personas {
+        Caja.aportar(semana, persona, aportacion)
+    }
+    let bolsa: u64 = personas * aportacion
+    Caja.pagar(semana, semana, bolsa)
+}
+
+// La tanda completa: tantas semanas como personas.
+fn correr_tanda(personas: u64, aportacion: Aportacion) needs { Caja } {
+    for semana in 1..=personas {
+        correr_semana(semana, personas, aportacion)
+    }
+}
+
+// Capa 1: lleva el saldo e imprime quien cobra.
+layer CajaConsola: Caja needs { std.sys.Stdio } {
+    let saldo: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+
+    fn aportar(semana: u64, persona: u64, monto: Aportacion) {
+        saldo.with_mutex(|mut s: u64| { s = s + monto })
+    }
+    fn pagar(semana: u64, persona: u64, monto: u64) {
+        saldo.with_mutex(|mut s: u64| { s = s - monto })
+        std.sys.Stdio.write_out("Semana $semana: cobra el numero $persona -> $$$monto\n") ?? ()
+    }
+    fn resultado() -> u64 {
+        saldo.with_mutex(|mut s: u64| -> u64 { s })
+    }
+}
+
+// Capa 2: solo audita que entre y salga lo mismo.
+layer CajaAuditor: Caja {
+    let entro: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+    let salio: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+
+    fn aportar(semana: u64, persona: u64, monto: Aportacion) {
+        entro.with_mutex(|mut e: u64| { e = e + monto })
+    }
+    fn pagar(semana: u64, persona: u64, monto: u64) {
+        salio.with_mutex(|mut s: u64| { s = s + monto })
+    }
+    fn resultado() -> u64 {
+        let e: u64 = entro.with_mutex(|mut x: u64| -> u64 { x })
+        let s: u64 = salio.with_mutex(|mut x: u64| -> u64 { x })
+        if e >= s { e - s } else { s - e }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let personas: u64 = 10
+    let aportacion: Aportacion = 1000
+
+    std.sys.Stdio.write_out("=== Tanda de 10 numeros, $$1000 por semana ===\n")?
+
+    let saldo_final: u64 = provide { CajaConsola } {
+        correr_tanda(personas, aportacion)
+        Caja.resultado()
+    }
+    std.sys.Stdio.write_out("Saldo final de la caja: $$$saldo_final\n")?
+
+    let diferencia: u64 = provide { CajaAuditor } {
+        correr_tanda(personas, aportacion)
+        Caja.resultado()
+    }
+    if diferencia != 0 {
+        std.sys.Stdio.write_out("ERROR: la caja no cuadra\n")?
+        return 1
+    }
+    std.sys.Stdio.write_out("Auditoria OK: todo lo que entro, salio.\n")?
+    0
+}
+
+test "la caja cuadra" {
+    let d: u64 = provide { CajaAuditor } {
+        correr_tanda(10, 1000)
+        Caja.resultado()
+    }
+    assert d == 0
+}
+
+test "la aportacion debe ser mayor a 0" {
+    assert Aportacion.check(0) is .None
+    assert Aportacion.check(1000) is .Some(_)
+}
