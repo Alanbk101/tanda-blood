@@ -2,9 +2,9 @@
 
 Simulador de una **tanda** (ahorro rotativo entre 10 personas) escrito en [Blood](https://github.com/anomalyco/blood), el lenguaje de sistemas de Anomaly. Es un proyecto de práctica para mostrar las ideas centrales de Blood con un ejemplo cotidiano: **efectos con `service` / `layer` / `provide`** y **refinement types**.
 
-![Blood](https://img.shields.io/badge/Blood-0.0.20-8b0000)
+![Blood](https://img.shields.io/badge/Blood-0.0.27-8b0000)
 ![Estado](https://img.shields.io/badge/estado-pr%C3%A1ctica-blue)
-![Pruebas](https://img.shields.io/badge/pruebas-2%20pasando-brightgreen)
+![Pruebas](https://img.shields.io/badge/pruebas-7%20pasando-brightgreen)
 
 ## Qué hace
 
@@ -125,12 +125,21 @@ Comprueba con `blood --version`.
 ```sh
 git clone https://github.com/Alanbk101/tanda-blood.git
 cd tanda-blood
-blood run     # corre la tanda
+blood run            # corre la tanda en la terminal
+blood run web.main   # abre el sitio en http://localhost:3000
 blood test    # corre las pruebas
 blood lint    # revisa el estilo
 ```
 
 La primera compilación tarda unos segundos; las siguientes reutilizan la caché en `.blood/`.
+
+## El sitio web
+
+`blood run web.main` levanta una página donde eliges personas, aportación, periodo y tu número, y la libreta marca cuándo cobras. El servidor y el HTML están en Blood, el diseño es CSS y no usa JavaScript.
+
+La página corre la misma `correr_tanda` que la terminal. Solo cambia la capa: `CajaLibreta` anota cada cobro para dibujar el calendario y `CajaAuditor` confirma que la cuenta cuadre.
+
+Para publicarlo, el `Dockerfile` compila con una versión fija de Blood y deja el servidor en el puerto 3000 (se cambia con `PORT`). `/salud` responde `ok`. El HTTPS lo pone el proxy de enfrente, por ejemplo el de Dokploy.
 
 ## Pruebas
 
@@ -138,6 +147,11 @@ La primera compilación tarda unos segundos; las siguientes reutilizan la caché
 |---|---|
 | `la caja cuadra` | Con `CajaAuditor`, lo que entra es igual a lo que sale |
 | `la aportacion debe ser mayor a 0` | `Aportacion.check(0)` es `.None` y `Aportacion.check(1000)` es `.Some` |
+| `pesos pone comas` | El formato de las cantidades |
+| `la libreta anota un cobro por persona y cuadra` | Un cobro por persona y diferencia de $0 |
+| `el pedido se corrige en vez de tronar` | Los datos fuera de rango o mal escritos se ajustan |
+| `la pagina muestra el cobro de tu numero` | El HTML trae los montos y el periodo correctos |
+| `lo que escribe la persona no se cuela como HTML` | Nadie puede inyectar código desde el formulario |
 
 ## Estructura
 
@@ -145,6 +159,13 @@ La primera compilación tarda unos segundos; las siguientes reutilizan la caché
 tanda-blood/
 ├── package.blood   # nombre del paquete y función de entrada (tanda.main)
 ├── tanda.blood     # service, layers, lógica, main y pruebas
+├── libreta.blood   # datos del formulario y capa CajaLibreta
+├── pagina.blood    # HTML de la página
+├── servidor.blood  # rutas y servidor web
+├── sitio.blood     # entrada del sitio (web.main)
+├── public/         # estilos, ícono y fuentes (Archivo y Kalam, licencia OFL)
+├── Dockerfile      # para publicarlo con Docker o Dokploy
+├── package.lock    # versiones exactas de los paquetes
 ├── TUTORIAL.md     # tutorial completo del lenguaje Blood
 └── .gitignore      # ignora la caché de compilación .blood/
 ```
@@ -157,7 +178,7 @@ tanda-blood/
 
 ## Aviso
 
-Blood está en **pre-alpha**: la sintaxis puede cambiar entre versiones y no hay compatibilidad hacia atrás antes de la 1.0. Este proyecto se probó con Blood 0.0.19 y 0.0.20.
+Blood está en **pre-alpha**: la sintaxis puede cambiar entre versiones y no hay compatibilidad hacia atrás antes de la 1.0. Este proyecto se probó con Blood 0.0.27.
 
 ## Recursos
 

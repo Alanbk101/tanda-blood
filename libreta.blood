@@ -1,0 +1,180 @@
+namespace tanda
+
+// Sitio web de la tanda, tambien en Blood.
+// Usa la misma logica de tanda.blood: aqui solo cambia la capa (layer) que recibe el dinero.
+
+// Limites de lo que se puede pedir desde el formulario.
+const MIN_PERSONAS: u64 = 2
+const MAX_PERSONAS: u64 = 20
+const MIN_APORTACION: u64 = 50
+const MAX_APORTACION: u64 = 100_000
+
+const RUTA_INICIO: u32 = 1
+const RUTA_PUBLICO: u32 = 2
+const RUTA_SALUD: u32 = 3
+
+// Un cobro anotado en la libreta.
+@derive(Copy, Eq, Show)
+struct Cobro {
+    semana: u64,
+    persona: u64,
+    monto: u64,
+}
+
+// Capa 3: anota cada cobro para poder dibujar el calendario.
+layer CajaLibreta(registro: std.sync.Shared<std.sync.Mutex<Vec<Cobro>>>): Caja {
+    let pagado: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+
+    fn aportar(_semana: u64, _persona: u64, _monto: Aportacion) {}
+    fn pagar(semana: u64, persona: u64, monto: u64) {
+        registro.with_mutex(|mut r: Vec<Cobro>| { r.push(Cobro { semana, persona, monto }) })
+        pagado.with_mutex(|mut p: u64| { p = p + monto })
+    }
+    fn resultado() -> u64 {
+        pagado.with_mutex(|mut p: u64| -> u64 { p })
+    }
+}
+
+// Cada cuanto se junta la tanda.
+@derive(Copy, Eq, Show)
+enum Periodo {
+    Semana,
+    Quincena,
+    Mes,
+}
+
+fn periodo_de(s: str) -> Periodo {
+    match s {
+        "quincena" => .Quincena,
+        "mes" => .Mes,
+        _ => .Semana,
+    }
+}
+
+fn singular(p: Periodo) -> str {
+    match p {
+        .Semana => "semana",
+        .Quincena => "quincena",
+        .Mes => "mes",
+    }
+}
+
+fn plural(p: Periodo) -> str {
+    match p {
+        .Semana => "semanas",
+        .Quincena => "quincenas",
+        .Mes => "meses",
+    }
+}
+
+// "la semana", "la quincena", "el mes"
+fn con_articulo(p: Periodo) -> str {
+    match p {
+        .Mes => "el mes",
+        _ => "la ${singular(p)}",
+    }
+}
+
+// Lo que pidio la persona, ya revisado.
+@derive(Eq, Show)
+struct Pedido {
+    personas: u64,
+    aportacion: u64,
+    periodo: Periodo,
+    numero: u64,
+    avisos: Vec<str>,
+}
+
+// Lee un numero de la consulta; si falta o esta mal escrito usa `defecto`.
+fn leer_numero(consulta: str, clave: str, defecto: u64) -> u64 {
+    let texto: str = std.url.query_param(consulta, clave) ?? ""
+    std.num.parse_u64(texto.trim().replace(",", "")) ?? defecto
+}
+
+fn leer_pedido(consulta: str) -> Pedido {
+    let avisos: Vec<str> = []
+
+    let pedidas: u64 = leer_numero(consulta, "personas", 10)
+    let personas: u64 = std.num.clamp(pedidas, MIN_PERSONAS, MAX_PERSONAS)
+    if personas != pedidas {
+        avisos.push("Esta libreta acepta de $MIN_PERSONAS a $MAX_PERSONAS personas. La armamos con $personas.")
+    }
+
+    let pedida: u64 = leer_numero(consulta, "aportacion", 1000)
+    let aportacion: u64 = std.num.clamp(pedida, MIN_APORTACION, MAX_APORTACION)
+    if aportacion != pedida {
+        avisos.push("La aportación va de ${pesos(MIN_APORTACION)} a ${pesos(MAX_APORTACION)}. Usamos ${pesos(aportacion)}.")
+    }
+
+    let elegido: u64 = leer_numero(consulta, "numero", std.num.min(4, personas))
+    let numero: u64 = std.num.clamp(elegido, 1, personas)
+    if numero != elegido {
+        avisos.push("En una tanda de $personas personas los números van del 1 al $personas. Marcamos el $numero.")
+    }
+
+    let periodo: Periodo = periodo_de(std.url.query_param(consulta, "periodo") ?? "semana")
+    Pedido { personas, aportacion, periodo, numero, avisos }
+}
+
+// 10000 -> "$10,000"
+fn pesos(n: u64) -> str {
+    let digitos: str = "$n"
+    let largo: u64 = digitos.len()
+    let salida: str = "$$"
+    for i in 0..largo {
+        if i > 0 && (largo - i) % 3 == 0 { salida.push(",") }
+        salida.push(digitos[i..i + 1])
+    }
+    salida
+}
+
+@derive(Eq, Show)
+struct Libreta {
+    cobros: Vec<Cobro>,
+    pagado: u64,
+    diferencia: u64,
+}
+
+// Corre la tanda real dos veces: una para anotar los cobros y otra para auditarla.
+fn llenar_libreta(personas: u64, aportacion: Aportacion) -> Libreta {
+    let registro: std.sync.Shared<std.sync.Mutex<Vec<Cobro>>> = std.sync.Shared.new_mutex<Vec<Cobro>>([])
+    let pagado: u64 = provide { CajaLibreta(registro) } {
+        correr_tanda(personas, aportacion)
+        Caja.resultado()
+    }
+    let cobros: Vec<Cobro> = registro.with_mutex(|mut r: Vec<Cobro>| -> Vec<Cobro> { r.clone() })
+    std.sync.Shared.release_mutex(move registro)
+    let diferencia: u64 = provide { CajaAuditor } {
+        correr_tanda(personas, aportacion)
+        Caja.resultado()
+    }
+    Libreta { cobros, pagado, diferencia }
+}
+
+test "pesos pone comas" {
+    assert pesos(50) == "$$50"
+    assert pesos(1000) == "$$1,000"
+    assert pesos(2000000) == "$$2,000,000"
+}
+
+test "la libreta anota un cobro por persona y cuadra" {
+    let l: Libreta = llenar_libreta(10, 1000)
+    assert l.cobros.len() == 10
+    assert l.cobros[3] == Cobro { semana: 4, persona: 4, monto: 10000 }
+    assert l.pagado == 100000
+    assert l.diferencia == 0
+}
+
+test "el pedido se corrige en vez de tronar" {
+    let p: Pedido = leer_pedido("personas=999&aportacion=0&numero=77&periodo=mes")
+    assert p.personas == 20
+    assert p.aportacion == 50
+    assert p.numero == 20
+    assert p.periodo == .Mes
+    assert p.avisos.len() == 3
+    let q: Pedido = leer_pedido("personas=abc&aportacion=1%2C500&numero=")
+    assert q.personas == 10
+    assert q.aportacion == 1500
+    assert q.avisos.is_empty()
+    assert leer_pedido("personas=99999999999999999999999&%ZZ").personas == 10
+}

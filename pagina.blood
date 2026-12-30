@@ -1,0 +1,221 @@
+namespace tanda
+
+// La pagina completa, dibujada en el servidor. No usa JavaScript.
+
+const REPO: str = "https://github.com/Alanbk101/tanda-blood"
+
+// Marca la opcion elegida del periodo. pkg/html no deja meter HTML dentro de <select>,
+// asi que las opciones van escritas en la plantilla y solo cambia este atributo.
+fn elegida(valor: Periodo, periodo: Periodo) -> html.Attrs {
+    html.Attrs.new().flag("selected", valor == periodo)
+}
+
+fn formulario(p: Pedido) -> html.Html {
+    html"""
+    <form class="pedido" action="/" method="get">
+      <label>¿Cuántas personas?
+        <input type="number" name="personas" inputmode="numeric" min="$MIN_PERSONAS" max="$MAX_PERSONAS" value="${p.personas}" required>
+      </label>
+      <label>¿Cuánto pone cada una?
+        <input type="number" name="aportacion" inputmode="numeric" min="$MIN_APORTACION" max="$MAX_APORTACION" value="${p.aportacion}" required>
+      </label>
+      <label>¿Cada cuánto?
+        <select name="periodo">
+          <option value="semana" ${elegida(.Semana, p.periodo)}>semana</option>
+          <option value="quincena" ${elegida(.Quincena, p.periodo)}>quincena</option>
+          <option value="mes" ${elegida(.Mes, p.periodo)}>mes</option>
+        </select>
+      </label>
+      <label>¿Qué número te tocó?
+        <input type="number" name="numero" inputmode="numeric" min="1" max="$MAX_PERSONAS" value="${p.numero}" required>
+      </label>
+      <button type="submit">Armar tanda</button>
+    </form>
+    """
+}
+
+fn celda(c: Cobro, persona: u64, numero: u64) -> html.Html {
+    let tuya: str = if persona == numero { "tuya" } else { "" }
+    if persona == c.persona {
+        html"""
+            <td class="cobra $tuya"><span aria-hidden="true">$$</span><span class="oculto">cobra</span></td>
+            """
+    } else {
+        html"""
+            <td class="$tuya"><span aria-hidden="true">✓</span><span class="oculto">pone</span></td>
+            """
+    }
+}
+
+fn fila(c: Cobro, p: Pedido) -> html.Html {
+    let celdas: Vec<html.Html> = []
+    for persona in 1..=p.personas { celdas.push(celda(c, persona, p.numero)) }
+    html"""
+        <tr><th scope="row">${c.semana}</th>$celdas</tr>
+        """
+}
+
+fn hoja(p: Pedido, l: Libreta) -> html.Html {
+    let encabezados: Vec<html.Html> = []
+    for persona in 1..=p.personas {
+        let clase: str = if persona == p.numero { "tuya" } else { "" }
+        encabezados.push(html"""
+            <th scope="col" class="$clase">$persona</th>
+            """)
+    }
+    let filas: Vec<html.Html> = []
+    for c in l.cobros { filas.push(fila(c, p)) }
+    let tamano: str = if p.personas > 12 { "hoja apretada" } else { "hoja" }
+    let pista: str = if p.personas > 12 { "Desliza la hoja hacia los lados para ver todos los números." } else { "" }
+    html"""
+    <p class="pista">$pista</p>
+    <div class="$tamano" tabindex="0" role="region" aria-label="Calendario de la tanda">
+      <table>
+        <caption>${p.personas} personas, ${pesos(p.aportacion)} cada ${singular(p.periodo)}</caption>
+        <thead><tr><td class="esquina"><span class="oculto">${singular(p.periodo)}</span></td>$encabezados</tr></thead>
+        <tbody>$filas</tbody>
+      </table>
+    </div>
+    <ul class="clave">
+      <li><span class="muestra-pone">✓</span> pone su parte</li>
+      <li><span class="muestra-cobra">$$</span> cobra la bolsa</li>
+      <li><span class="muestra-tuya"></span> tu número</li>
+    </ul>
+    """
+}
+
+fn resultado(p: Pedido, l: Libreta) -> html.Html {
+    let bolsa: u64 = p.personas * p.aportacion
+    let puesto: u64 = p.numero * p.aportacion
+    let cuadra: html.Html = if l.diferencia == 0 {
+        html"""
+            <p class="auditoria">La libreta cuadra: entraron ${pesos(bolsa * p.personas)} y salieron ${pesos(l.pagado)}.</p>
+            """
+    } else {
+        html"""
+            <p class="auditoria mal">La libreta no cuadra por ${pesos(l.diferencia)}.</p>
+            """
+    }
+    html"""
+    <div class="resultado">
+      <p class="te-toca"><mark>Cobras ${pesos(bolsa)} en ${con_articulo(p.periodo)} ${p.numero}</mark></p>
+      <p>Pones ${pesos(p.aportacion)} cada ${singular(p.periodo)} durante ${p.personas} ${plural(p.periodo)}. El día que cobres habrás puesto ${pesos(puesto)}.</p>
+      $cuadra
+    </div>
+    """
+}
+
+fn avisos(p: Pedido) -> html.Html {
+    if p.avisos.is_empty() { return html.Html.empty() }
+    let lineas: Vec<html.Html> = []
+    for a in p.avisos { lineas.push(html"""
+        <li>$a</li>
+        """) }
+    html"""
+        <ul class="avisos" role="status">$lineas</ul>
+        """
+}
+
+const EJEMPLO: str = r#"let saldo = provide { CajaConsola } {
+    correr_tanda(personas, aportacion)
+}
+
+let pagado = provide { CajaLibreta(registro) } {
+    correr_tanda(personas, aportacion)
+}"#
+
+fn explicacion() -> html.Html {
+    html"""
+    <section class="pasos" id="como-funciona">
+      <h2>Cómo funciona una tanda</h2>
+      <ol>
+        <li><h3>Todos ponen lo mismo</h3><p>En cada fecha, cada persona entrega la misma cantidad, también quien va a cobrar.</p></li>
+        <li><h3>Una persona se lleva la bolsa</h3><p>Lo que se juntó va completo al número que toca en esa fecha.</p></li>
+        <li><h3>Se repite hasta que todos cobren</h3><p>Al final cada quien recibió exactamente lo que puso. No hay intereses.</p></li>
+      </ol>
+    </section>
+    <section class="cuidado">
+      <h2>Antes de entrar a una</h2>
+      <dl>
+        <div><dt>Tu número cambia lo que haces</dt><dd>Con los primeros números recibes dinero por adelantado y luego lo pagas. Con los últimos estás ahorrando.</dd></div>
+        <div><dt>Todo depende de que paguen</dt><dd>Si alguien deja de poner, a quien le toca cobrar le llega menos. Entra con gente de confianza.</dd></div>
+        <div><dt>Escríbanlo antes de empezar</dt><dd>Nombres, números, cantidad y fechas. Que todos tengan la misma copia.</dd></div>
+      </dl>
+    </section>
+    """
+}
+
+fn sobre_blood() -> html.Html {
+    html"""
+    <section class="blood">
+      <div>
+        <h2>Hecha con Blood</h2>
+        <p>Blood es un lenguaje nuevo de Anomaly. El servidor, el HTML y las cuentas de esta página están escritos con él; el diseño es CSS y no hay JavaScript.</p>
+        <p>La página usa la misma lógica que la versión de terminal. Solo cambia la caja que recibe el dinero: una imprime en pantalla y la otra llena esta libreta.</p>
+        <p><a href="$REPO">Ver el código en GitHub</a></p>
+      </div>
+      <pre tabindex="0"><code>$EJEMPLO</code></pre>
+    </section>
+    """
+}
+
+fn pagina(p: Pedido) -> html.Html {
+    let aportacion: Aportacion = Aportacion.check(p.aportacion) ?? 1000
+    let l: Libreta = llenar_libreta(p.personas, aportacion)
+    html"""
+    <!DOCTYPE html>
+    <html lang="es-MX">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>Libreta de tanda: calcula cuándo te toca cobrar</title>
+      <meta name="description" content="Arma el calendario de una tanda o cundina: cuántas personas, cuánto pone cada una y en qué fecha cobra cada número.">
+      <meta name="theme-color" content="#1c2f86">
+      <link rel="icon" href="/publico/icono.svg" type="image/svg+xml">
+      <link rel="preload" href="/publico/archivo.woff2" as="font" type="font/woff2" crossorigin>
+      <link rel="stylesheet" href="/publico/estilo.css">
+    </head>
+    <body>
+      <a class="saltar" href="#libreta">Ir a la libreta</a>
+      <header>
+        <a class="marca" href="/">Libreta de tanda</a>
+        <nav><a href="#como-funciona">Cómo funciona</a> <a href="$REPO">Código</a></nav>
+      </header>
+      <main>
+        <section class="portada">
+          <div class="intro">
+            <h1>¿Cuándo te toca cobrar la tanda?</h1>
+            <p class="entrada">Pon cuántas personas entran, cuánto da cada una y qué número te tocó. La libreta se llena sola.</p>
+            ${formulario(p)}
+          </div>
+          <div class="libreta" id="libreta">
+            ${avisos(p)}
+            ${resultado(p, l)}
+            ${hoja(p, l)}
+          </div>
+        </section>
+        ${explicacion()}
+        ${sobre_blood()}
+      </main>
+      <footer>
+        <p>Proyecto de práctica de <a href="https://github.com/Alanbk101">Alan Enríquez</a>, Ensenada, Baja California.</p>
+        <p>Esta página solo hace cuentas: no guarda tus datos ni mueve dinero.</p>
+      </footer>
+    </body>
+    </html>
+    """
+}
+
+test "la pagina muestra el cobro de tu numero" {
+    let s: str = pagina(leer_pedido("personas=5&aportacion=200&numero=2&periodo=quincena")).into_str()
+    assert s.starts_with("<!DOCTYPE html>")
+    assert s.contains("Cobras $$1,000 en la quincena 2")
+    assert s.contains("<option value=\"quincena\" selected")
+    assert s.contains("entraron $$5,000 y salieron $$5,000")
+}
+
+test "lo que escribe la persona no se cuela como HTML" {
+    let s: str = pagina(leer_pedido("personas=%3Cscript%3E&periodo=%22%3E%3Cb%3E")).into_str()
+    assert !s.contains("<script")
+    assert !s.contains("<b>")
+}

@@ -1,0 +1,8 @@
+namespace web
+
+// Entrada del sitio: `blood run web.main`.
+pub fn main() fails { std.sys.IoError, http.RouteConflict } {
+    provide { std.sys.Host } {
+        tanda.servir()?
+    }
+}
